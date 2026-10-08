@@ -187,7 +187,7 @@ jobs:
           registry-url: '${registry}'${opts.github ? `
           scope: '@${userLower}'` : ''}
           package-manager-cache: false` : `
-      - uses: pnpm/setup@v2${opts.corepack ? '' : `
+      - uses: pnpm/setup@v3${opts.corepack ? '' : `
         with:
           version: 'latest'
           runtime: 'node@lts'`}`}
