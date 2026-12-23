@@ -66,6 +66,7 @@ sade('@hyrious/create', true)
     opts.public = opts.public === true || opts.github
     if (opts.cli) opts.node = true
     if (!opts.npm) opts.npm = !opts.pnpm
+    const manager = opts.bun ? 'bun' : opts.npm ? 'npm' : 'pnpm'
 
     const writeFile = (name, data) => {
       console.log('create', name)
@@ -159,8 +160,31 @@ sade('@hyrious/create', true)
     if (opts.public) {
       fs.mkdirSync('.github/workflows', { recursive: true })
       const registry = opts.github ? 'https://npm.pkg.github.com' : 'https://registry.npmjs.org'
-      if (opts.pnpm && opts.github) {
-        console.warn('pnpm/setup does not support registry: https://github.com/pnpm/setup/issues/13')
+      const useNpm = opts.github || manager !== 'pnpm'
+      const publish = useNpm ? 'npm publish' : 'pnpm publish --no-git-checks'
+      let setup = ''
+      if (useNpm) {
+        setup += `
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 'lts/*'
+          registry-url: '${registry}'${opts.github ? `
+          scope: '@${userLower}'` : ''}
+          package-manager-cache: false`
+      }
+      if (manager === 'pnpm') {
+        setup += `
+      - uses: pnpm/setup@v3
+        with:${opts.corepack ? '' : `
+          version: 'latest'`}
+          runtime: 'node@lts'`
+      } else if (manager === 'bun') {
+        setup += `
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile`
+      } else {
+        setup += `
+      - run: npm ci`
       }
       writeFile('.github/workflows/npm-publish.yml', `name: Node.js Package
 
@@ -180,20 +204,9 @@ jobs:
       group: \${{ github.workflow }}-\${{ github.ref }}
       cancel-in-progress: true
     steps:
-      - uses: actions/checkout@v7${opts.npm ? `
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 'latest'
-          registry-url: '${registry}'${opts.github ? `
-          scope: '@${userLower}'` : ''}
-          package-manager-cache: false` : `
-      - uses: pnpm/setup@v3${opts.corepack ? '' : `
-        with:
-          version: 'latest'
-          runtime: 'node@lts'`}`}
-      - run: ${opts.npm ? 'npm ci && npm run build' : 'pnpm build'}${opts.npm ? `
-      - run: npm publish${opts.github ? '' : ' --access public'}` : `
-      - run: pnpm publish${opts.github ? '' : ' --access public'} --no-git-checks`}${opts.github ? `
+      - uses: actions/checkout@v7${setup}
+      - run: ${manager} run${opts.js ? ' --if-present' : ''} build
+      - run: ${publish}${opts.github ? '' : ' --access public'}${opts.github ? `
         env:
           NODE_AUTH_TOKEN: \${{ secrets.GITHUB_TOKEN }}` : ''}\n`)
     }
@@ -293,7 +306,7 @@ configDependencies:
     }
 
     if (opts.install) {
-      let bin = opts.bun ? 'bun' : opts.npm ? 'npm' : 'pnpm'
+      let bin = manager
       if (win && !opts.bun) bin += '.cmd';
       let env = { ...process.env }
       if (opts.mirror) env.NPM_CONFIG_REGISTRY = 'https://registry.npmmirror.com';
@@ -315,15 +328,23 @@ configDependencies:
       }
     }
 
-    const pm = opts.bun ? 'bun add' : opts.npm ? 'npm i' : 'pnpm add'
+    const pm = manager === 'npm' ? 'npm i' : manager + ' add'
 
     console.log()
     console.log('next steps:')
     console.log('npx @hyrious/license mit # Update LICENSE.txt, remember to update pkg.license')
-    if (!opts.bun && opts.npm) {
+    if (manager === 'npm') {
       console.log('npm pkg set allowScripts.esbuild=true --json')
     }
     console.log(pm + ' -D esbuild         # Define your build tool')
     console.log(pm + ' -D eslint prettier # Define your linter / formatter')
+    if (opts.public && !opts.github) {
+      console.log()
+      console.log('# Trusted publishing for a new npm package takes two releases:')
+      console.log('# 1. Publish the first version manually.')
+      console.log('# 2. When the next version is ready, configure trust (npm >= 11.15.0).')
+      console.log('npm trust github --file npm-publish.yml --allow-publish --registry=https://registry.npmjs.org')
+      console.log('# Push the new version tag so GitHub Actions publishes it within 48 hours.')
+    }
   })
   .parse(process.argv)
